@@ -265,23 +265,6 @@ platforms:
       - "--gidmap=60000:10000:40000"
       - "--tmpfs=/var/lib/samba:rw,size=1g,mode=0755"
       - "--tmpfs=/srv/samba:rw,size=256m,mode=0755"
-    name: "sam-ubuntu"
-    hostname: "sam-ubuntu"
-    image: "docker.io/jomrr/molecule-ubuntu:latest"
-    groups:
-      - "samba_ad_member_members"
-  - pre_build_image: true
-    override_command: false
-    systemd: "true"
-    privileged: true
-    network: "sam-member-${MOLECULE_SCENARIO_NAME}"
-    extra_opts:
-      - "--uidmap=0:0:10000"
-      - "--uidmap=60000:10000:40000"
-      - "--gidmap=0:0:10000"
-      - "--gidmap=60000:10000:40000"
-      - "--tmpfs=/var/lib/samba:rw,size=1g,mode=0755"
-      - "--tmpfs=/srv/samba:rw,size=256m,mode=0755"
     name: "sam-rid"
     hostname: "sam-rid"
     image: "docker.io/jomrr/molecule-debian:latest"

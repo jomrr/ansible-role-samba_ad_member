@@ -20,6 +20,31 @@
       - __samba_ad_member_keytab_stat.stat.mode == '0600'
     quiet: true
 
+- name: Read the computer key version directly from AD
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    argv: [net, ads, status, --machine-pass, "--server={{ samba_ad_member_server }}"]
+  register: __samba_ad_member_ad_key_version
+  changed_when: false
+  failed_when: __samba_ad_member_ad_key_version.rc != 0
+
+- name: Read keytab versions independently through Kerberos tooling
+  become: true
+  become_user: root
+  ansible.builtin.command: klist -k /etc/krb5.keytab
+  register: __samba_ad_member_keytab_versions
+  changed_when: false
+  failed_when: __samba_ad_member_keytab_versions.rc != 0
+
+- name: Compare the newest keytab version with AD
+  ansible.builtin.assert:
+    that:
+      - >-
+        (__samba_ad_member_keytab_versions.stdout | regex_findall('(?m)^\s*(\d+)\s+\S+@') | map('int') | max) ==
+        (__samba_ad_member_ad_key_version.stdout | regex_findall('msDS-KeyVersionNumber: (\d+)') | first | int)
+    quiet: true
+
 - name: SAMBA_AD_MEMBER | Obtain a machine ticket using the system realm and keytab
   become: true
   become_user: root

@@ -72,8 +72,11 @@ samba_ad_member_template_shell: /bin/bash
 # Kerberos and PAM
 # ------------------------------------------------------------------------------
 
-# System keytab to initialize and protect; passed to jomrr.krb5 as the library default.
+# Compatibility default for samba_ad_member_keytab.
 samba_ad_member_keytab_path: /etc/krb5.keytab
+
+# Machine keytab path, or disabled to stop synchronization without deleting existing keys.
+samba_ad_member_keytab: "{{ samba_ad_member_keytab_path }}"
 
 # Native pam_winbind options; the cache type and disabled module home creation are role-owned.
 samba_ad_member_pam_winbind_options:
@@ -93,7 +96,10 @@ samba_ad_member_login_groups: "{{ samba_ad_member_pam_winbind_options.require_me
 
 # Baseline global options; samba_ad_member_global_options overrides individual entries.
 samba_ad_member_global_defaults:
-  kerberos method: secrets and keytab
+  kerberos method: secrets only
+  sync machine password to keytab: >-
+    {{ 'disabled' if samba_ad_member_keytab == 'disabled' else
+       samba_ad_member_keytab ~ ':account_name:sync_spns:spn_prefixes=host:sync_kvno:machine_password' }}
   apply group policies: true
   server min protocol: SMB3
   server signing: mandatory

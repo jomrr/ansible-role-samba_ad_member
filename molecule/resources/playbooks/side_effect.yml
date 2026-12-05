@@ -10,7 +10,9 @@
       become: true
       become_user: root
       ansible.builtin.command: wbinfo --change-secret
-      changed_when: true
+      register: __samba_ad_member_rotation
+      changed_when: __samba_ad_member_rotation.rc == 0
+      failed_when: __samba_ad_member_rotation.rc != 0
 
     - name: SAMBA_AD_MEMBER | Verify keytab authentication after password rotation
       ansible.builtin.import_tasks: ../tasks/keytab.yml
@@ -47,10 +49,56 @@
     - name: SAMBA_AD_MEMBER | Verify authentication with the restored keytab
       ansible.builtin.import_tasks: ../tasks/keytab.yml
 
+    - name: Add an AD service principal for keytab drift coverage
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv:
+          - samba-tool
+          - spn
+          - add
+          - "HTTP/{{ hostvars[inventory_hostname].ansible_facts.hostname | lower }}.{{ samba_ad_member_realm | lower }}"
+          - "{{ hostvars[inventory_hostname].ansible_facts.hostname | upper }}$"
+          - -H
+          - /var/lib/samba/private/sam.ldb
+      delegate_to: "{{ groups.samba_ad_member_dc | first }}"
+      register: __samba_ad_member_added_spn
+      changed_when: __samba_ad_member_added_spn.rc == 0
+      failed_when: __samba_ad_member_added_spn.rc != 0
+
+    - name: Record keytab state before check mode with AD drift
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: /etc/krb5.keytab
+      register: __samba_ad_member_keytab_before_check
+
+    - name: Predict synchronization without writing key material
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: keytab.yml
+        apply:
+          check_mode: true
+
+    - name: Read keytab state after check mode
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: /etc/krb5.keytab
+      register: __samba_ad_member_keytab_after_check
+
+    - name: Verify that check mode reports drift and leaves keys unchanged
+      ansible.builtin.assert:
+        that:
+          - __samba_ad_member_keytab_before_check.stat.checksum == __samba_ad_member_keytab_after_check.stat.checksum
+          - __samba_ad_member_keytab_before_check.stat.mtime == __samba_ad_member_keytab_after_check.stat.mtime
+        quiet: true
+
     - name: SAMBA_AD_MEMBER | Revoke reader access through the role's NTACL definition
       ansible.builtin.include_role:
         name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
       vars:
+        samba_ad_member_keytab: /etc/samba/member.keytab
         samba_ad_member_shares:
           - name: Departments
             path: /srv/samba/departments
@@ -62,6 +110,29 @@
               aces:
                 - {trustee: 'EXAMPLE\writer', rights: full}
                 - {trustee: 'EXAMPLE\File Writers', rights: modify}
+
+    - name: Obtain a machine ticket from the changed keytab path
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv: [kinit, -k, -t, /etc/samba/member.keytab, "{{ ansible_facts.hostname | upper }}$"]
+      environment:
+        KRB5CCNAME: FILE:/tmp/member-custom.ccache
+      register: __samba_ad_member_custom_ticket
+      changed_when: false
+      failed_when: __samba_ad_member_custom_ticket.rc != 0
+
+    - name: Verify the newly declared AD principal in the changed keytab
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv: [kvno, -k, /etc/samba/member.keytab,
+               "HTTP/{{ ansible_facts.hostname | lower }}.{{ samba_ad_member_realm | lower }}"]
+      environment:
+        KRB5CCNAME: FILE:/tmp/member-custom.ccache
+      register: __samba_ad_member_custom_service_ticket
+      changed_when: false
+      failed_when: __samba_ad_member_custom_service_ticket.rc != 0
 
     - name: SAMBA_AD_MEMBER | Verify revoked NTACL access is denied over SMB
       ansible.builtin.command:
@@ -95,6 +166,7 @@
       vars:
         samba_ad_member_global_options: {}
         samba_ad_member_login_groups: []
+        samba_ad_member_keytab: disabled
         samba_ad_member_shares:
           - name: Archive
             path: /srv/samba/projects
@@ -177,3 +249,40 @@
       register: __samba_ad_member_revoked
       changed_when: false
       failed_when: __samba_ad_member_revoked.rc == 0 or 'Permission denied' not in __samba_ad_member_revoked.stderr
+
+    - name: Record an existing keytab after disabling synchronization
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: /etc/samba/member.keytab
+      register: __samba_ad_member_disabled_keytab_before
+
+    - name: Rotate machine credentials with keytab synchronization disabled
+      become: true
+      become_user: root
+      ansible.builtin.command: wbinfo --change-secret
+      register: __samba_ad_member_disabled_rotation
+      changed_when: __samba_ad_member_disabled_rotation.rc == 0
+      failed_when: __samba_ad_member_disabled_rotation.rc != 0
+
+    - name: Verify that disabled synchronization preserves existing keys
+      become: true
+      become_user: root
+      ansible.builtin.stat:
+        path: /etc/samba/member.keytab
+      register: __samba_ad_member_disabled_keytab_after
+
+    - name: Check that the retained keytab was not rewritten
+      ansible.builtin.assert:
+        that:
+          - __samba_ad_member_disabled_keytab_before.stat.checksum == __samba_ad_member_disabled_keytab_after.stat.checksum
+          - __samba_ad_member_disabled_keytab_before.stat.mtime == __samba_ad_member_disabled_keytab_after.stat.mtime
+        quiet: true
+
+    - name: Verify the rotated machine trust without a synchronized keytab
+      become: true
+      become_user: root
+      ansible.builtin.command: wbinfo --check-secret
+      register: __samba_ad_member_disabled_trust
+      changed_when: false
+      failed_when: __samba_ad_member_disabled_trust.rc != 0

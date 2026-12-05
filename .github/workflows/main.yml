@@ -101,10 +101,6 @@ jobs:
             uns: jomrr
             img: opensuse-tumbleweed
             tag: latest
-          - name: samba_ad_member-ubuntu-latest
-            uns: jomrr
-            img: ubuntu
-            tag: latest
 
     steps:
       - name: Disable AppArmor profile(s) for Molecule

@@ -2,6 +2,12 @@
 # role: samba_ad_member
 # file: tasks/assert.yml
 
+- name: assert | Require an absolute keytab path or disabled
+  ansible.builtin.assert:
+    that: samba_ad_member_keytab == 'disabled' or samba_ad_member_keytab is match('^/')
+    fail_msg: samba_ad_member_keytab must be an absolute path or disabled.
+    quiet: true
+
 - name: SAMBA_AD_MEMBER | Reject POSIX fields on NTACL-managed shares
   ansible.builtin.assert:
     that:
@@ -19,3 +25,20 @@
     loop_var: __samba_ad_member_share
     label: "{{ __samba_ad_member_share.name }}"
   when: __samba_ad_member_share.ntacl is defined
+
+- name: assert | Read the installed Samba version
+  ansible.builtin.command: smbd --version
+  register: __samba_ad_member_version
+  changed_when: false
+  failed_when: __samba_ad_member_version.rc != 0
+  check_mode: false
+
+- name: assert | Require Samba support for explicit keytab synchronization
+  ansible.builtin.assert:
+    that: __samba_ad_member_version.stdout.split()[1] is version('4.21', '>=')
+    fail_msg: >-
+      sync machine password to keytab requires Samba >= 4.21;
+      installed: {{ __samba_ad_member_version.stdout }}.
+      Install a current Samba package with support for the configured synchronization rule.
+    quiet: true
+  when: "'sync machine password to keytab' in (samba_ad_member_global_defaults | combine(samba_ad_member_global_options))"

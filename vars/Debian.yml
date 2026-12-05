@@ -5,7 +5,7 @@
 __samba_ad_member_packages:
   - libnss-winbind
   - libpam-winbind
-  - samba
+  - "{{ 'samba>=2:4.24' if ansible_facts.distribution == 'Debian' and ansible_facts.distribution_major_version == '13' else 'samba' }}"
   - samba-common-bin
   - samba-dsdb-modules
   - samba-vfs-modules

@@ -2,19 +2,15 @@
 # role: samba_ad_member
 # file: tasks/keytab.yml
 
-- name: SAMBA_AD_MEMBER | Create a missing machine keytab without rejoining
+- name: keytab | Reconcile machine principals and their AD key version
   become: true
   become_user: root
-  ansible.builtin.command:
-    argv: [net, ads, keytab, create, --machine-pass]
-    creates: "{{ samba_ad_member_keytab_path }}"
-
-- name: SAMBA_AD_MEMBER | Protect the machine keytab
-  become: true
-  become_user: root
-  ansible.builtin.file:
-    path: "{{ samba_ad_member_keytab_path }}"
-    state: file
+  samba_member_keytab:
+    path: "{{ samba_ad_member_keytab }}"
+    config: "{{ __samba_ad_member_config }}"
+    server: "{{ samba_ad_member_server }}"
+    sync: "{{ (samba_ad_member_global_defaults | combine(samba_ad_member_global_options))['sync machine password to keytab'] | default('disabled') }}"
     owner: root
     group: root
     mode: '0600'
+  when: samba_ad_member_keytab != 'disabled'

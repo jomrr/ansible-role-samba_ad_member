@@ -10,9 +10,9 @@ group shares. The table records the choices and their reasons.
 | SMB encryption | Required globally, including private and group data. | [BSI] A15; [CIS 3] |
 | Server/client signing | Require signatures on Samba connections. | [Samba]; [Windows] |
 | Guest and anonymous IPC access | Deny; shares require authentication. | [Samba] |
-| Authentication | ADS membership with winbind; verify Kerberos tickets from machine secrets and the system keytab. | [Samba] |
+| Authentication | ADS membership with winbind; verify Samba Kerberos tickets from machine secrets, retaining periodic password rotation. | [Samba] |
 | System Kerberos | Invoke `jomrr.krb5` for the AD realm, DNS KDC discovery and default keytab path. | [Kerberos] |
-| Machine keytab | Built-in synchronization to a root-owned 0600 system keytab, including password rotation. | [Samba] |
+| Machine keytab | Explicit synchronization to a root-owned 0600 keytab on native machine-password changes. | [Samba] |
 | Machine GPOs | Enable application by winbind; AD administrators control linked policies. | [Samba] |
 | Printing and NetBIOS | Disable unused services; SMB uses TCP 445. | [CIS 4] |
 | Network access | Configure trusted networks and firewalls per site. | [BSI] A2 |
@@ -52,21 +52,32 @@ and explicit realm mappings, and disables DNS hostname canonicalization and
 reverse lookups. Service names must match their AD SPNs. Its final include
 retains distribution crypto policies while giving the managed single-valued
 relations precedence over snippets.
-`samba_ad_member_keytab_path` is passed as `krb5_default_keytab`, keeping
-Samba and the Kerberos library on the same path. [Kerberos]
+`samba_ad_member_keytab` is passed as `krb5_default_keytab` when enabled,
+keeping Samba exports and the Kerberos library on the same path. [Kerberos]
 
-`kerberos method = secrets and keytab` enables Samba's built-in system keytab
-synchronization when `sync machine password to keytab` is unset. It exports the
-machine account, AD SPNs and host principals, including their AD key version,
-and updates them on machine password changes. The role initializes a missing
-keytab on existing members and restricts access to root. Samba owns the keytab
-contents; Ansible does not distribute machine passwords. [Samba]
+`kerberos method = secrets only` keeps winbind's periodic machine-password
+rotation active. In Samba 4.25.1, the domain child schedules that rotation only
+when `USE_KERBEROS_KEYTAB` is false. `secrets and keytab` makes it true and also
+allows authentication paths to attempt reading the root-only keytab as an
+unprivileged user. The role uses upstream's recommended `secrets only`
+configuration and restricts keytab access to root. [Machine rotation];
+[Kerberos method macros]; [Samba]
 
-Upstream suggests `secrets only` with an explicit synchronization entry. This
-role instead uses the built-in synchronization because `testparm` in the tested
-Samba 4.22 and 4.23 packages rejects multiple SPN specifiers in an explicit entry.
-The built-in selection supplies the same principals while retaining native
-configuration validation on all supported platforms. [Keytab validation]
+The explicit `sync machine password to keytab` rule exports the machine
+account, AD SPNs and `host` principals with the AD key version. Samba updates
+these keys during periodic rotation, `wbinfo --change-secret` and
+`net ads changetrustpw`. After joining, the role compares principal names and
+KVNO metadata with AD and invokes `net ads keytab create` only on drift.
+Samba owns the keys; Ansible does not read or distribute machine passwords.
+Check mode performs the metadata comparison without synchronization. [Samba]
+
+With `samba_ad_member_keytab: disabled`, the default synchronization rule is
+`disabled` and the role leaves existing keytabs untouched. Existing copies
+contain credentials until their keys expire through rotation; remove files
+that are no longer needed. This setting does not disable password rotation.
+The synchronization option requires Samba 4.21 or newer. The configured rule
+must also pass native `testparm` validation; older validators reject multiple
+SPN specifiers. Debian 13 installs a corrected Samba version from Backports.
 
 `apply group policies = yes` lets winbind apply supported machine policies at
 startup and every 90-120 minutes. The selected AD policies may change local
@@ -196,7 +207,7 @@ cannot be relaxed by a share. Domain-user NTLM policy belongs on the DCs;
 the member's `ntlm auth` setting controls local passdb authentication. [Samba]
 
 Native PAM management uses `authselect` on Red Hat systems, `pam-auth-update`
-on Debian/Ubuntu and `pam-config` on openSUSE. It avoids editing generated
+on Debian and `pam-config` on openSUSE. It avoids editing generated
 authentication files directly. [Authselect]; [Debian PAM]; [SUSE PAM]
 
 In particular, `authselect select winbind` manages both NSS and PAM and enables
@@ -205,7 +216,7 @@ PAM logins and automatic home creation are separate choices from SMB access.
 The role invokes `jomrr.pam` with `pam_provider: winbind` after joining
 and starting winbind. The dependency owns native profile and NSS selection.
 This role owns `/etc/security/pam_winbind.conf`, enables Kerberos
-authentication and selects FILE caches on Debian/Ubuntu or persistent KEYRING
+authentication and selects FILE caches on Debian or persistent KEYRING
 caches on Red Hat/openSUSE, matching `jomrr.krb5`. It installs the Winbind
 PAM/NSS modules before invoking `jomrr.pam`.
 `pam_mkhomedir` controls home creation; pam_winbind's own home creation stays
@@ -269,7 +280,8 @@ Set both options to false when online-only authentication is required.
 [Debian PAM]: https://manpages.debian.org/testing/libpam-runtime/pam-auth-update.8.en.html
 [SUSE PAM]: https://manpages.opensuse.org/Tumbleweed/pam-config/pam-config.8.en.html
 
-[Keytab validation]: https://github.com/samba-team/samba/blob/samba-4.23.5/source3/utils/testparm.c#L276
+[Machine rotation]: https://github.com/samba-team/samba/blob/samba-4.25.1/source3/winbindd/winbindd_dual.c
+[Kerberos method macros]: https://github.com/samba-team/samba/blob/samba-4.25.1/source3/include/smb_macros.h
 
 [Kerberos]: https://web.mit.edu/kerberos/krb5-latest/doc/admin/conf_files/krb5_conf.html
 

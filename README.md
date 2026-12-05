@@ -23,8 +23,8 @@ NTACLs. The default ad backend reads domain-wide RFC2307 identities.
   running services.
 - System Kerberos through jomrr.krb5 and native winbind PAM/NSS integration
   through jomrr.pam.
-- Machine keytab creation and synchronization; automatic application of AD
-  machine GPOs by winbind.
+- Optional machine keytab synchronization with AD principals and key versions;
+  automatic application of machine GPOs by winbind.
 - Stopped, disabled and masked NetBIOS name service; SMB uses TCP 445 by
   default.
 - Winbind PAM packages and pam_winbind.conf with Kerberos authentication, cached
@@ -56,6 +56,17 @@ NTACLs. The default ad backend reads domain-wide RFC2307 identities.
 - An existing AD domain, working AD DNS including SRV records, a stable
   hostname/FQDN, synchronized clocks, and connectivity to the DC. The role uses
   the system Samba Python bindings.
+- Explicit keytab synchronization requires Samba >= 4.21 and a corrected
+  testparm accepting multiple SPN specifiers. Debian 13 uses Samba >= 4.24 from
+  trixie-backports, configured automatically by the role. All platforms use the
+  same installed-version check and native configuration validation.
+- Ubuntu is not supported. Ubuntu 26.04 ships Samba 4.23.6, whose testparm
+  rejects the required combination of sync_spns and spn_prefixes=host with
+  "unknown option 'spn_prefixes=host'". Neither resolute-backports nor
+  Canonical's server-backports PPA currently provides a corrected Samba package.
+  Third-party packages with a different service and package layout are not
+  integrated by this role. Ubuntu can return to the platform matrix when a
+  compatible package is available and passes the full scenario.
 - A delegated join account and secret for the first join. Subsequent runs may
   omit the secret; the module checks local machine membership without contacting
   a DC.
@@ -302,14 +313,22 @@ samba_ad_member_template_shell: /bin/bash
 
 Type: `path`. Required: `false`.
 
-System keytab to initialize and protect; passed to jomrr.krb5 as the Kerberos
-library default.
+Compatibility default for samba_ad_member_keytab; new configurations can set
+samba_ad_member_keytab directly.
 
 Default:
 
 ```yaml
 samba_ad_member_keytab_path: /etc/krb5.keytab
 ```
+
+### `samba_ad_member_keytab`
+
+Type: `str`. Required: `false`.
+
+Machine keytab path, defaulting to samba_ad_member_keytab_path
+(/etc/krb5.keytab). Use disabled to stop synchronization and keytab management
+without deleting an existing file.
 
 ### `samba_ad_member_pam_winbind_options`
 
@@ -346,7 +365,8 @@ Default:
 
 ```yaml
 samba_ad_member_global_defaults:
-  kerberos method: secrets and keytab
+  kerberos method: secrets only
+  sync machine password to keytab: /etc/krb5.keytab:account_name:sync_spns:spn_prefixes=host:sync_kvno:machine_password
   apply group policies: true
   server min protocol: SMB3
   server signing: mandatory
@@ -499,8 +519,9 @@ samba_ad_member_shares: []
 - `/etc/security/pam_winbind.conf (root:root, mode 0644, complete file with
   backup)`
 - `Native account authorization profiles through jomrr.pam`
-- `Machine keytab at samba_ad_member_keytab_path (default /etc/krb5.keytab;
-  Samba owns its contents)`
+- `Machine keytab at samba_ad_member_keytab (default /etc/krb5.keytab; Samba
+  owns its contents), unless disabled`
+- `/etc/apt/sources.list.d/samba-backports.sources on Debian 13`
 - `Static share roots declared in samba_ad_member_shares, with POSIX ACLs or
   filesystem NTACLs`
 - `Subfolders and permissions declared under a share's ntacl, including
@@ -518,6 +539,8 @@ a join.
   converged member.
 - NTACL checks require an existing share in smb.conf and its static root; check
   mode does not create either.
+- Keytab checks read the active Samba configuration, local principal/KVNO
+  metadata and AD; they do not create or synchronize keys.
 - force_join=true deliberately rejoins on every normal run and is not
   idempotent. Leave it false during routine management.
 
@@ -539,18 +562,31 @@ available before AD directory owners and ACL principals are resolved.
 
 ## Operational Notes
 
-- The role passes samba_ad_member_realm and samba_ad_member_keytab_path to
-  jomrr.krb5 as krb5_realm and krb5_default_keytab, and selects
+- The role passes samba_ad_member_realm and the enabled samba_ad_member_keytab
+  to jomrr.krb5 as krb5_realm and krb5_default_keytab, and selects
   pam_provider=winbind for jomrr.pam. Other `krb5_` and `pam_` options can be
   set in inventory, including pam_mkhomedir and pam_authselect_force. Kerberos
   configuration changes do not trigger this role's handlers; smb.conf changes
-  still synchronize the keytab and restart winbind and Samba.
+  restart winbind and Samba.
+- kerberos method=secrets only retains winbind's periodic machine-password
+  rotation (machine password timeout defaults to 604800 seconds). The explicit
+  sync machine password to keytab rule exports the machine account, host
+  principals and AD SPNs with the AD KVNO after native password changes. After
+  joining, each role run checks principals and KVNO and calls net ads keytab
+  create only on drift. The DC must be reachable for this check. Samba owns key
+  material and historical keys; the role enforces root:root 0600.
+- Set samba_ad_member_keytab=disabled for members without a managed keytab. This
+  renders disabled in the default synchronization option, skips keytab
+  reconciliation and leaves existing files untouched. Remove an old keytab
+  explicitly if it is no longer needed. samba_ad_member_keytab_path remains the
+  compatibility default; samba_ad_member_keytab takes precedence when explicitly
+  set.
 - jomrr.pam owns the native PAM stack and passwd/group NSS sources.
   samba_ad_member_pam_winbind_options configures pam_winbind.conf with
   krb5_auth=true and cached_login=true. Offline logins also require winbind
   offline logon=true in the effective global options (enabled in
   samba_ad_member_global_defaults). The platform krb5_ccache_type overrides the
-  dictionary: FILE on Debian/Ubuntu or KEYRING on Red Hat/openSUSE, matching
+  dictionary: FILE on Debian or KEYRING on Red Hat/openSUSE, matching
   jomrr.krb5. Home creation is disabled in pam_winbind itself and belongs to
   pam_mkhomedir. Native PAM module arguments take precedence over
   pam_winbind.conf. No daemon restart is needed for this file; subsequent logins
@@ -589,9 +625,16 @@ available before AD directory owners and ACL principals are resolved.
 | Debian | Debian | latest | [jomrr/molecule-debian:latest](https://hub.docker.com/r/jomrr/molecule-debian) |
 | RedHat | Fedora | latest | [jomrr/molecule-fedora:latest](https://hub.docker.com/r/jomrr/molecule-fedora) |
 | Suse | OpenSuse Tumbleweed | latest | [jomrr/molecule-opensuse-tumbleweed:latest](https://hub.docker.com/r/jomrr/molecule-opensuse-tumbleweed) |
-| Debian | Ubuntu | latest | [jomrr/molecule-ubuntu:latest](https://hub.docker.com/r/jomrr/molecule-ubuntu) |
 
 ## Example Playbook
+
+### Member without a machine keytab
+
+Native machine-password rotation remains enabled; Samba authenticates with secrets.tdb.
+
+```yaml
+samba_ad_member_keytab: disabled
+```
 
 ### Restrict system logins to AD groups
 

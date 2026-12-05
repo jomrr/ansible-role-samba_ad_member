@@ -1,0 +1,80 @@
+---
+# role: samba_ad_member
+# file: library/samba_member_keytab.yml
+
+DOCUMENTATION:
+  module: samba_member_keytab
+  short_description: Reconcile a Samba member keytab with AD principal and key-version metadata
+  description:
+    - Reads the joined computer through C(net ads status --machine-pass) and lists keytab metadata through C(net ads keytab list).
+    - Calls C(net ads keytab create --machine-pass) only when configured principals or their newest KVNO differ.
+    - Samba generates the keys; the module never reads or returns key material.
+    - Check mode inspects the active Samba configuration and AD without synchronizing the keytab.
+    - Historical keys for configured principals are preserved by Samba. Unconfigured principals are removed by synchronization.
+  author: Jonas Mauer (@jomrr)
+  requirements:
+    - Samba >= 4.21 with a testparm version supporting the configured synchronization rule.
+    - An existing domain join, a readable smb.conf, and a reachable AD domain controller.
+    - Root privileges to use the local machine credentials and manage the keytab.
+  attributes:
+    check_mode:
+      support: full
+    diff_mode:
+      support: none
+  options:
+    path:
+      description: Absolute path of the managed keytab.
+      type: path
+      required: true
+    config:
+      description: Samba configuration used by net and testparm.
+      type: path
+      default: /etc/samba/smb.conf
+    server:
+      description: AD domain controller used for inspection and synchronization.
+      type: str
+      required: true
+    sync:
+      description:
+        - Desired C(sync machine password to keytab) value, including exactly one entry for O(path).
+        - An empty value or C(disabled) leaves the keytab untouched.
+        - C(machine_password) is required for the selected entry.
+      type: str
+      required: true
+  extends_documentation_fragment:
+    - ansible.builtin.files
+
+EXAMPLES: |
+  - name: Reconcile machine credentials
+    become: true
+    become_user: root
+    samba_member_keytab:
+      path: /etc/krb5.keytab
+      server: dc1.ad.example.com
+      sync: /etc/krb5.keytab:account_name:sync_spns:spn_prefixes=host:sync_kvno:machine_password
+      owner: root
+      group: root
+      mode: '0600'
+
+RETURN:
+  path:
+    description: Managed keytab path.
+    type: str
+    returned: success
+  enabled:
+    description: Whether the supplied synchronization rule is enabled.
+    type: bool
+    returned: success
+  ad_kvno:
+    description: Current machine account key version read from AD.
+    type: int
+    returned: when enabled
+  principals:
+    description: Desired principal names; contains no key material.
+    type: list
+    elements: str
+    returned: when enabled
+  observed:
+    description: Each observed principal and its newest KVNO; check mode returns the unchanged state.
+    type: dict
+    returned: when enabled

@@ -103,9 +103,14 @@ argument_specs:
         default: /bin/bash
       samba_ad_member_keytab_path:
         type: path
-        description: System keytab to initialize and protect; passed to jomrr.krb5 as the
-          Kerberos library default.
+        description: Compatibility default for samba_ad_member_keytab; new configurations
+          can set samba_ad_member_keytab directly.
         default: /etc/krb5.keytab
+      samba_ad_member_keytab:
+        type: str
+        description: Machine keytab path, defaulting to samba_ad_member_keytab_path (/etc/krb5.keytab).
+          Use disabled to stop synchronization and keytab management without deleting an
+          existing file.
       samba_ad_member_pam_winbind_options:
         type: dict
         required: false
@@ -125,7 +130,8 @@ argument_specs:
         description: Baseline global smb.conf options with scalar values; samba_ad_member_global_options
           overrides individual entries. Role-owned identity/idmap settings take precedence.
         default:
-          kerberos method: secrets and keytab
+          kerberos method: secrets only
+          sync machine password to keytab: /etc/krb5.keytab:account_name:sync_spns:spn_prefixes=host:sync_kvno:machine_password
           apply group policies: true
           server min protocol: SMB3
           server signing: mandatory

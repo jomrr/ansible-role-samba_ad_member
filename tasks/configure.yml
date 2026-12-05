@@ -2,7 +2,17 @@
 # role: samba_ad_member
 # file: tasks/configure.yml
 
-- name: SAMBA_AD_MEMBER | Render and validate Samba configuration
+- name: configure | Create the Samba configuration directory
+  become: true
+  become_user: root
+  ansible.builtin.file:
+    path: "{{ __samba_ad_member_config | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: configure | Render and validate Samba configuration
   become: true
   become_user: root
   ansible.builtin.template:
@@ -14,7 +24,6 @@
     backup: true
     validate: "{{ __samba_ad_member_validate }}"
   notify:
-    - synchronize machine keytab
     - restart winbind
     - restart samba
 
